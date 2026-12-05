@@ -1,109 +1,128 @@
-const express = require('express');
-const cors = require('cors');
-const fs = require('fs/promises');
-const path = require('path');
-const crypto = require('crypto');
+
+const express = require("express");
+const mongoose = require("mongoose");
+const cors = require("cors");
+require("dotenv").config();
 
 const app = express();
-const PORT = Number(process.env.PORT) || 5000;
-const DATA_FILE = process.env.DATA_FILE || path.join(__dirname, 'data', 'todos.json');
 
+// Middleware
 app.use(cors());
 app.use(express.json());
 
-async function readTodos() {
-  try {
-    const contents = await fs.readFile(DATA_FILE, 'utf8');
-    const todos = JSON.parse(contents);
-    return Array.isArray(todos) ? todos : [];
-  } catch (error) {
-    if (error.code === 'ENOENT') return [];
-    throw error;
-  }
-}
+// MongoDB Connection
+mongoose.connect(process.env.MONGO_URI)
+    .then(() => console.log("MongoDB Connected Successfully"))
+    .catch(err => console.log("MongoDB Error:", err));
 
-async function writeTodos(todos) {
-  await fs.mkdir(path.dirname(DATA_FILE), { recursive: true });
-  const tempFile = `${DATA_FILE}.tmp`;
-  await fs.writeFile(tempFile, JSON.stringify(todos, null, 2));
-  await fs.rename(tempFile, DATA_FILE);
-}
-
-app.get('/api/health', (_req, res) => {
-  res.json({ status: 'ok' });
-});
-
-app.get('/api/todos', async (_req, res, next) => {
-  try {
-    const todos = await readTodos();
-    todos.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
-    res.json(todos);
-  } catch (error) {
-    next(error);
-  }
-});
-
-app.post('/api/todos', async (req, res, next) => {
-  try {
-    const title = typeof req.body.title === 'string' ? req.body.title.trim() : '';
-    if (!title) return res.status(400).json({ error: 'Todo title is required.' });
-    if (title.length > 160) return res.status(400).json({ error: 'Title must be 160 characters or fewer.' });
-
-    const todos = await readTodos();
-    const todo = {
-      id: crypto.randomUUID(),
-      title,
-      completed: false,
-      createdAt: new Date().toISOString()
-    };
-    todos.push(todo);
-    await writeTodos(todos);
-    res.status(201).json(todo);
-  } catch (error) {
-    next(error);
-  }
-});
-
-app.patch('/api/todos/:id', async (req, res, next) => {
-  try {
-    const todos = await readTodos();
-    const index = todos.findIndex((todo) => todo.id === req.params.id);
-    if (index === -1) return res.status(404).json({ error: 'Todo not found.' });
-
-    if (typeof req.body.title === 'string') {
-      const title = req.body.title.trim();
-      if (!title) return res.status(400).json({ error: 'Todo title cannot be empty.' });
-      if (title.length > 160) return res.status(400).json({ error: 'Title must be 160 characters or fewer.' });
-      todos[index].title = title;
+// Todo Schema
+const todoSchema = new mongoose.Schema({
+    title: {
+        type: String,
+        required: true
+    },
+    description: String,
+    completed: {
+        type: Boolean,
+        default: false
     }
-    if (typeof req.body.completed === 'boolean') {
-      todos[index].completed = req.body.completed;
+}, { timestamps: true });
+
+// Todo Model
+const Todo = mongoose.model("Todo", todoSchema);
+
+// HOME API
+app.get("/", (req, res) => {
+    res.send("Todo API Server Running");
+});
+
+// POST - CREATE TODO
+app.post("/api/todos", async (req, res) => {
+    try {
+        const todo = new Todo(req.body);
+        const savedTodo = await todo.save();
+
+        res.status(201).json(savedTodo);
+    } catch (error) {
+        res.status(400).json({ message: error.message });
     }
-
-    await writeTodos(todos);
-    res.json(todos[index]);
-  } catch (error) {
-    next(error);
-  }
 });
 
-app.delete('/api/todos/:id', async (req, res, next) => {
-  try {
-    const todos = await readTodos();
-    const remaining = todos.filter((todo) => todo.id !== req.params.id);
-    if (remaining.length === todos.length) return res.status(404).json({ error: 'Todo not found.' });
-    await writeTodos(remaining);
-    res.status(204).end();
-  } catch (error) {
-    next(error);
-  }
+// GET - FETCH ALL TODOS
+app.get("/api/todos", async (req, res) => {
+    try {
+        const todos = await Todo.find();
+        res.status(200).json(todos);
+    } catch (error) {
+        res.status(500).json({ message: error.message });
+    }
 });
 
-app.use((error, _req, res, _next) => {
-  console.error(error);
-  res.status(500).json({ error: 'Internal server error.' });
+// GET - FETCH SINGLE TODO
+app.get("/api/todos/:id", async (req, res) => {
+    try {
+        const todo = await Todo.findById(req.params.id);
+
+        if (!todo) {
+            return res.status(404).json({
+                message: "Todo not found"
+            });
+        }
+
+        res.status(200).json(todo);
+    } catch (error) {
+        res.status(400).json({ message: error.message });
+    }
 });
 
-app.listen(PORT, '0.0.0.0', () => {
-  console.log(`Todo API listening on port ${PORT}`);
+// PUT - UPDATE TODO
+app.put("/api/todos/:id", async (req, res) => {
+    try {
+        const updatedTodo = await Todo.findByIdAndUpdate(
+            req.params.id,
+            req.body,
+            {
+                new: true,
+                runValidators: true
+            }
+        );
+
+        if (!updatedTodo) {
+            return res.status(404).json({
+                message: "Todo not found"
+            });
+        }
+
+        res.status(200).json(updatedTodo);
+    } catch (error) {
+        res.status(400).json({ message: error.message });
+    }
+});
+
+// DELETE - DELETE TODO
+app.delete("/api/todos/:id", async (req, res) => {
+    try {
+        const deletedTodo = await Todo.findByIdAndDelete(
+            req.params.id
+        );
+
+        if (!deletedTodo) {
+            return res.status(404).json({
+                message: "Todo not found"
+            });
+        }
+
+        res.status(200).json({
+            message: "Todo deleted successfully"
+        });
+    } catch (error) {
+        res.status(400).json({ message: error.message });
+    }
+});
+
+// START SERVER AFTER DB CONNECTION
+mongoose.connection.once("open", () => {
+    app.listen(process.env.PORT || 5000, () => {
+        console.log("Server running on port 5000");
+    });
 });

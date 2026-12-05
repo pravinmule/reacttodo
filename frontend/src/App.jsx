@@ -1,145 +1,239 @@
-import { useEffect, useMemo, useState } from 'react';
 
-const API = '/api';
+import { useEffect, useState } from "react";
+import "./App.css";
 
-export default function App() {
+const API_URL = "http://localhost:5000/api/todos";
+
+function App() {
   const [todos, setTodos] = useState([]);
-  const [title, setTitle] = useState('');
-  const [filter, setFilter] = useState('all');
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  const [title, setTitle] = useState("");
+  const [description, setDescription] = useState("");
+  const [editId, setEditId] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
 
-  async function request(path, options = {}) {
-    const response = await fetch(`${API}${path}`, {
-      headers: { 'Content-Type': 'application/json', ...options.headers },
-      ...options
-    });
-    if (!response.ok) {
-      const body = await response.json().catch(() => ({}));
-      throw new Error(body.error || 'Something went wrong.');
-    }
-    return response.status === 204 ? null : response.json();
-  }
-
-  async function loadTodos() {
+  // GET - Fetch all todos
+  const fetchTodos = async () => {
     try {
-      setError('');
-      setTodos(await request('/todos'));
+      setError("");
+      const response = await fetch(API_URL);
+
+      if (!response.ok) throw new Error("Failed to fetch todos");
+
+      const data = await response.json();
+      setTodos(data);
+    } catch (err) {
+      setError(err.message);
+    }
+  };
+
+  useEffect(() => {
+    fetchTodos();
+  }, []);
+
+  // POST - Create Todo / PUT - Update Todo
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+
+    if (!title.trim()) {
+      alert("Please enter a todo title");
+      return;
+    }
+
+    try {
+      setLoading(true);
+      setError("");
+
+      const url = editId
+        ? `${API_URL}/${editId}`
+        : API_URL;
+
+      const method = editId ? "PUT" : "POST";
+
+      const response = await fetch(url, {
+        method,
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          title,
+          description,
+        }),
+      });
+
+      if (!response.ok) {
+        throw new Error("Unable to save todo");
+      }
+
+      setTitle("");
+      setDescription("");
+      setEditId(null);
+
+      await fetchTodos();
     } catch (err) {
       setError(err.message);
     } finally {
       setLoading(false);
     }
-  }
+  };
 
-  useEffect(() => { loadTodos(); }, []);
+  // Load todo into form for editing
+  const handleEdit = (todo) => {
+    setTitle(todo.title);
+    setDescription(todo.description || "");
+    setEditId(todo._id);
+  };
 
-  async function addTodo(event) {
-    event.preventDefault();
-    const cleanTitle = title.trim();
-    if (!cleanTitle) return;
+  // PUT - Toggle completed status
+  const handleToggle = async (todo) => {
     try {
-      const created = await request('/todos', {
-        method: 'POST',
-        body: JSON.stringify({ title: cleanTitle })
+      const response = await fetch(`${API_URL}/${todo._id}`, {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          completed: !todo.completed,
+        }),
       });
-      setTodos((current) => [created, ...current]);
-      setTitle('');
-      setError('');
+
+      if (!response.ok) throw new Error("Unable to update todo");
+
+      await fetchTodos();
     } catch (err) {
       setError(err.message);
     }
-  }
+  };
 
-  async function toggleTodo(todo) {
+  // DELETE - Remove Todo
+  const handleDelete = async (id) => {
+    if (!window.confirm("Are you sure you want to delete this todo?")) {
+      return;
+    }
+
     try {
-      const updated = await request(`/todos/${todo.id}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ completed: !todo.completed })
+      const response = await fetch(`${API_URL}/${id}`, {
+        method: "DELETE",
       });
-      setTodos((current) => current.map((item) => item.id === todo.id ? updated : item));
+
+      if (!response.ok) throw new Error("Unable to delete todo");
+
+      await fetchTodos();
     } catch (err) {
       setError(err.message);
     }
-  }
+  };
 
-  async function deleteTodo(id) {
-    try {
-      await request(`/todos/${id}`, { method: 'DELETE' });
-      setTodos((current) => current.filter((todo) => todo.id !== id));
-    } catch (err) {
-      setError(err.message);
-    }
-  }
-
-  const visibleTodos = useMemo(() => todos.filter((todo) => {
-    if (filter === 'active') return !todo.completed;
-    if (filter === 'completed') return todo.completed;
-    return true;
-  }), [todos, filter]);
-
-  const remaining = todos.filter((todo) => !todo.completed).length;
-  const completed = todos.length - remaining;
+  const cancelEdit = () => {
+    setEditId(null);
+    setTitle("");
+    setDescription("");
+  };
 
   return (
-    <main className="page">
-      <section className="app-shell">
-        <header className="header">
-          <div>
-            <p className="eyebrow">YOUR PERSONAL WORKSPACE</p>
-            <h1>Daily tasks<span>.</span></h1>
-            <p className="subtitle">A little progress each day adds up.</p>
-          </div>
-          <div className="date-chip">{new Intl.DateTimeFormat(undefined, { weekday: 'short', month: 'short', day: 'numeric' }).format(new Date())}</div>
+    <div className="app">
+      <div className="container">
+        <header>
+          <h1>My Todo App</h1>
+          <p>Manage your daily tasks easily</p>
         </header>
 
-        <section className="stats" aria-label="Task summary">
-          <div className="stat"><strong>{todos.length}</strong><span>Total tasks</span></div>
-          <div className="stat"><strong>{remaining}</strong><span>To do</span></div>
-          <div className="stat"><strong>{completed}</strong><span>Completed</span></div>
-        </section>
+        <form onSubmit={handleSubmit} className="todo-form">
+          <h2>{editId ? "Update Todo" : "Add New Todo"}</h2>
 
-        <form className="add-form" onSubmit={addTodo}>
-          <label className="sr-only" htmlFor="new-task">Add a task</label>
-          <input id="new-task" value={title} onChange={(event) => setTitle(event.target.value)} maxLength={160} placeholder="What needs to get done?" />
-          <button type="submit" disabled={!title.trim()}>Add task <span aria-hidden="true">＋</span></button>
+          <input
+            type="text"
+            placeholder="Enter todo title"
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            required
+          />
+
+          <textarea
+            placeholder="Enter description"
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+          />
+
+          <div className="form-buttons">
+            <button type="submit" disabled={loading}>
+              {loading
+                ? "Saving..."
+                : editId
+                ? "Update Todo"
+                : "Add Todo"}
+            </button>
+
+            {editId && (
+              <button
+                type="button"
+                className="cancel-btn"
+                onClick={cancelEdit}
+              >
+                Cancel
+              </button>
+            )}
+          </div>
         </form>
 
-        {error && <div className="error" role="alert">{error}</div>}
+        {error && <p className="error">{error}</p>}
 
-        <div className="list-heading">
-          <h2>Your list</h2>
-          <div className="filters" aria-label="Filter tasks">
-            {['all', 'active', 'completed'].map((value) => (
-              <button key={value} type="button" className={filter === value ? 'filter active' : 'filter'} onClick={() => setFilter(value)}>
-                {value[0].toUpperCase() + value.slice(1)}
-              </button>
-            ))}
+        <section className="todo-list">
+          <div className="list-header">
+            <h2>My Tasks</h2>
+            <span>{todos.length} Tasks</span>
           </div>
-        </div>
 
-        {loading ? <p className="message">Loading your tasks…</p> : visibleTodos.length === 0 ? (
-          <div className="empty">
-            <div className="empty-icon">✓</div>
-            <h3>{todos.length === 0 ? 'A fresh start' : 'Nothing here yet'}</h3>
-            <p>{todos.length === 0 ? 'Add your first task above and make today count.' : 'Try another filter to see your tasks.'}</p>
-          </div>
-        ) : (
-          <ul className="todo-list">
-            {visibleTodos.map((todo) => (
-              <li className={todo.completed ? 'todo completed' : 'todo'} key={todo.id}>
-                <button className="check" type="button" aria-label={todo.completed ? `Mark ${todo.title} active` : `Complete ${todo.title}`} onClick={() => toggleTodo(todo)}>
-                  {todo.completed ? '✓' : ''}
-                </button>
-                <span className="todo-title">{todo.title}</span>
-                <button className="delete" type="button" aria-label={`Delete ${todo.title}`} onClick={() => deleteTodo(todo.id)}>ffffffff×</button>
-              </li>
-            ))}
-          </ul>
-        )}
+          {todos.length === 0 ? (
+            <p className="empty">No todos found. Add your first task!</p>
+          ) : (
+            todos.map((todo) => (
+              <div className="todo-card" key={todo._id}>
+                <div className="todo-info">
+                  <h3 className={todo.completed ? "completed" : ""}>
+                    {todo.title}
+                  </h3>
 
-        <footer className="footer"><span>Keep showing up.</span><span> {remaining} {remaining === 1 ? 'task' : 'tasks'} left</span></footer>
-      </section>
-    </main>
+                  <p>{todo.description}</p>
+
+                  <span
+                    className={
+                      todo.completed ? "status done" : "status pending"
+                    }
+                  >
+                    {todo.completed ? "Completed" : "Pending"}
+                  </span>
+                </div>
+
+                <div className="actions">
+                  <button
+                    className="complete-btn"
+                    onClick={() => handleToggle(todo)}
+                  >
+                    {todo.completed ? "Undo" : "Complete"}
+                  </button>
+
+                  <button
+                    className="edit-btn"
+                    onClick={() => handleEdit(todo)}
+                  >
+                    Edit
+                  </button>
+
+                  <button
+                    className="delete-btn"
+                    onClick={() => handleDelete(todo._id)}
+                  >
+                    Delete
+                  </button>
+                </div>
+              </div>
+            ))
+          )}
+        </section>
+      </div>
+    </div>
   );
 }
+
+export default App;
